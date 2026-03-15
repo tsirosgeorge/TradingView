@@ -1,0 +1,395 @@
+//@version=6
+indicator("Gold SMC Ultra PRO", overlay=true, max_labels_count=500, max_boxes_count=500)
+
+// ================= INPUTS =================
+
+pivotLen = input.int(3, "Pivot Sensitivity")
+
+// FVG
+fvgTransp = input.int(80, "FVG Transparency")
+extendBoxes = input.int(15, "FVG Extension")
+maxFVG = input.int(4, "Max FVG Zones")
+showFVG = input.bool(true, "Show FVG")
+
+// Order Blocks
+showOB = input.bool(true, "Show Order Blocks")
+obExtend = input.int(20, "OB Extension")
+maxOB = input.int(3, "Max Order Blocks")
+
+// Liquidity
+showLiquidity = input.bool(true, "Show Equal Highs/Lows")
+eqTolerance = input.float(1.0, "EQ Tolerance Gold")
+
+showSweeps = input.bool(true, "Show Liquidity Sweeps")
+sweepLookback = input.int(3, "Sweep Lookback")
+
+// Signals
+showSignals = input.bool(true, "Show Trade Signals")
+
+// Trade boxes
+showTradeBox = input.bool(true, "Show Trade Boxes")
+riskReward = input.float(2.5, "Risk Reward")
+
+// Sessions
+showSessions = input.bool(true, "Highlight Sessions")
+
+asiaSession   = input.session("0000-0600", "Asia")
+londonSession = input.session("0700-1100", "London")
+nySession     = input.session("1300-1700", "New York")
+
+// ================= SESSION =================
+
+inAsia   = not na(time(timeframe.period, asiaSession))
+inLondon = not na(time(timeframe.period, londonSession))
+inNY     = not na(time(timeframe.period, nySession))
+
+bgcolor(showSessions and inAsia ? color.new(color.blue, 92) : na)
+bgcolor(showSessions and inLondon ? color.new(color.green, 92) : na)
+bgcolor(showSessions and inNY ? color.new(color.red, 92) : na)
+
+// ================= MARKET STRUCTURE =================
+
+var float lastHigh = na
+var float lastLow  = na
+
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+
+if not na(ph)
+    pivotHigh = high[pivotLen]
+    isHH = na(lastHigh) or pivotHigh > lastHigh
+
+    label.new(
+         bar_index - pivotLen,
+         pivotHigh,
+         isHH ? "HH" : "LH",
+         style = label.style_label_down,
+         color = isHH ? color.green : color.orange,
+         textcolor = color.white,
+         size = size.small)
+
+    lastHigh := pivotHigh
+
+if not na(pl)
+    pivotLow = low[pivotLen]
+    isLL = na(lastLow) or pivotLow < lastLow
+
+    label.new(
+         bar_index - pivotLen,
+         pivotLow,
+         isLL ? "LL" : "HL",
+         style = label.style_label_up,
+         color = isLL ? color.red : color.blue,
+         textcolor = color.white,
+         size = size.small)
+
+    lastLow := pivotLow
+
+// ================= TREND =================
+
+bullTrend = not na(lastHigh) and close > lastHigh
+bearTrend = not na(lastLow) and close < lastLow
+
+// ================= TREND DASHBOARD =================
+
+getTrend(tf) =>
+    ema = request.security(syminfo.tickerid, tf, ta.ema(close, 100))
+    close > ema
+
+b1m  = getTrend("1")
+b5m  = getTrend("5")
+b15m = getTrend("15")
+b30m = getTrend("30")
+b1h  = getTrend("60")
+b4h  = getTrend("240")
+
+var table board = table.new(position.top_right, 1, 6)
+
+if barstate.islast
+    table.cell(board, 0, 0, "1m: "  + (b1m  ? "BULL" : "BEAR"), bgcolor = b1m  ? color.green : color.red, text_color = color.white)
+    table.cell(board, 0, 1, "5m: "  + (b5m  ? "BULL" : "BEAR"), bgcolor = b5m  ? color.green : color.red, text_color = color.white)
+    table.cell(board, 0, 2, "15m: " + (b15m ? "BULL" : "BEAR"), bgcolor = b15m ? color.green : color.red, text_color = color.white)
+    table.cell(board, 0, 3, "30m: " + (b30m ? "BULL" : "BEAR"), bgcolor = b30m ? color.green : color.red, text_color = color.white)
+    table.cell(board, 0, 4, "1H: "  + (b1h  ? "BULL" : "BEAR"), bgcolor = b1h  ? color.green : color.red, text_color = color.white)
+    table.cell(board, 0, 5, "4H: "  + (b4h  ? "BULL" : "BEAR"), bgcolor = b4h  ? color.green : color.red, text_color = color.white)
+
+// ================= FAIR VALUE GAPS =================
+
+var box[] fvgBoxes = array.new_box()
+var float[] fvgTop = array.new_float()
+var float[] fvgBottom = array.new_float()
+
+atr = ta.atr(14)
+
+bullFVG = low > high[2] and (low - high[2]) > atr * 0.10
+bearFVG = high < low[2] and (low[2] - high) > atr * 0.10
+
+if showFVG and bullFVG
+    top = low
+    bottom = high[2]
+
+    b = box.new(
+         bar_index - 2,
+         bottom,
+         bar_index + extendBoxes,
+         top,
+         bgcolor = color.new(color.green, fvgTransp),
+         border_color = color.new(color.green, 40))
+
+    array.push(fvgBoxes, b)
+    array.push(fvgTop, top)
+    array.push(fvgBottom, bottom)
+
+if showFVG and bearFVG
+    top = low[2]
+    bottom = high
+
+    b = box.new(
+         bar_index - 2,
+         bottom,
+         bar_index + extendBoxes,
+         top,
+         bgcolor = color.new(color.red, fvgTransp),
+         border_color = color.new(color.red, 40))
+
+    array.push(fvgBoxes, b)
+    array.push(fvgTop, top)
+    array.push(fvgBottom, bottom)
+
+// Remove mitigated FVG
+if array.size(fvgBoxes) > 0
+    for i = array.size(fvgBoxes) - 1 to 0
+        top = array.get(fvgTop, i)
+        bottom = array.get(fvgBottom, i)
+        mid = (top + bottom) / 2
+
+        if high >= mid and low <= mid
+            box.delete(array.get(fvgBoxes, i))
+            array.remove(fvgBoxes, i)
+            array.remove(fvgTop, i)
+            array.remove(fvgBottom, i)
+
+// Keep only latest FVG
+while array.size(fvgBoxes) > maxFVG
+    box.delete(array.shift(fvgBoxes))
+    array.shift(fvgTop)
+    array.shift(fvgBottom)
+
+// ================= ORDER BLOCKS =================
+
+var box[] obBoxes = array.new_box()
+var float[] obTop = array.new_float()
+var float[] obBottom = array.new_float()
+
+bearOB = close[1] > open[1] and close < low[1]
+bullOB = close[1] < open[1] and close > high[1]
+
+if showOB and bearOB
+    top = high[1]
+    bottom = low[1]
+
+    b = box.new(
+         bar_index - 1,
+         top,
+         bar_index + obExtend,
+         bottom,
+         bgcolor = color.new(color.red, 85))
+
+    array.push(obBoxes, b)
+    array.push(obTop, top)
+    array.push(obBottom, bottom)
+
+if showOB and bullOB
+    top = high[1]
+    bottom = low[1]
+
+    b = box.new(
+         bar_index - 1,
+         top,
+         bar_index + obExtend,
+         bottom,
+         bgcolor = color.new(color.green, 85))
+
+    array.push(obBoxes, b)
+    array.push(obTop, top)
+    array.push(obBottom, bottom)
+
+// Remove mitigated OB
+if array.size(obBoxes) > 0
+    for i = array.size(obBoxes) - 1 to 0
+        top = array.get(obTop, i)
+        bottom = array.get(obBottom, i)
+
+        if high >= top or low <= bottom
+            box.delete(array.get(obBoxes, i))
+            array.remove(obBoxes, i)
+            array.remove(obTop, i)
+            array.remove(obBottom, i)
+
+// Keep latest OB
+while array.size(obBoxes) > maxOB
+    box.delete(array.shift(obBoxes))
+    array.shift(obTop)
+    array.shift(obBottom)
+
+// ================= LIQUIDITY POOLS =================
+
+liqLookback = input.int(4, "Liquidity Cluster Size")
+
+equalHigh =
+     math.abs(high - high[1]) <= eqTolerance and
+     math.abs(high - high[2]) <= eqTolerance and
+     high == ta.highest(high, liqLookback)
+
+equalLow =
+     math.abs(low - low[1]) <= eqTolerance and
+     math.abs(low - low[2]) <= eqTolerance and
+     low == ta.lowest(low, liqLookback)
+
+if showLiquidity and equalHigh
+    label.new(
+        bar_index,
+        high,
+        "EQH",
+        style=label.style_label_down,
+        color=color.orange,
+        textcolor=color.white,
+        size=size.small)
+
+if showLiquidity and equalLow
+    label.new(
+        bar_index,
+        low,
+        "EQL",
+        style=label.style_label_up,
+        color=color.orange,
+        textcolor=color.white,
+        size=size.small)
+// ================= SWEEPS =================
+
+bearishSweep = high > ta.highest(high, sweepLookback)[1] and close < high[1]
+bullishSweep = low < ta.lowest(low, sweepLookback)[1] and close > low[1]
+
+if showSweeps and bearishSweep
+    label.new(
+         bar_index,
+         high,
+         "BSL Sweep",
+         style = label.style_label_down,
+         color = color.red,
+         textcolor = color.white)
+
+if showSweeps and bullishSweep
+    label.new(
+         bar_index,
+         low,
+         "SSL Sweep",
+         style = label.style_label_up,
+         color = color.green,
+         textcolor = color.white)
+
+var int lastBearFVG = na
+var int lastBullFVG = na
+
+if bearFVG
+    lastBearFVG := bar_index
+
+if bullFVG
+    lastBullFVG := bar_index
+
+// ================= SIGNAL ENGINE =================
+
+recentBearFVG = not na(lastBearFVG) and bar_index > lastBearFVG and (bar_index - lastBearFVG <= 8)
+recentBullFVG = not na(lastBullFVG) and bar_index > lastBullFVG and (bar_index - lastBullFVG <= 8)
+
+buySignal =
+     bullishSweep and
+     bullTrend and
+     (recentBullFVG or bullOB)
+
+sellSignal =
+     bearishSweep and
+     bearTrend and
+     (recentBearFVG or bearOB)
+
+plotshape(
+     showSignals and buySignal,
+     location = location.belowbar,
+     color = color.green,
+     style = shape.triangleup,
+     size = size.small)
+
+plotshape(
+     showSignals and sellSignal,
+     location = location.abovebar,
+     color = color.red,
+     style = shape.triangledown,
+     size = size.small)
+
+// ================= TRADE BOX =================
+
+var box entryBox = na
+var box slBox = na
+var box tpBox = na
+
+if showSignals and buySignal and showTradeBox
+    entry = close
+    stop = low
+    risk = entry - stop
+    tp = entry + risk * riskReward
+
+    box.delete(entryBox)
+    box.delete(slBox)
+    box.delete(tpBox)
+
+    entryBox := box.new(
+         bar_index,
+         entry,
+         bar_index + 10,
+         entry,
+         bgcolor = color.new(color.blue, 80))
+
+    slBox := box.new(
+         bar_index,
+         stop,
+         bar_index + 10,
+         entry,
+         bgcolor = color.new(color.red, 80))
+
+    tpBox := box.new(
+         bar_index,
+         entry,
+         bar_index + 10,
+         tp,
+         bgcolor = color.new(color.green, 80))
+
+if showSignals and sellSignal and showTradeBox
+    entry = close
+    stop = high
+    risk = stop - entry
+    tp = entry - risk * riskReward
+
+    box.delete(entryBox)
+    box.delete(slBox)
+    box.delete(tpBox)
+
+    entryBox := box.new(
+         bar_index,
+         entry,
+         bar_index + 10,
+         entry,
+         bgcolor = color.new(color.blue, 80))
+
+    slBox := box.new(
+         bar_index,
+         entry,
+         bar_index + 10,
+         stop,
+         bgcolor = color.new(color.red, 80))
+
+    tpBox := box.new(
+         bar_index,
+         tp,
+         bar_index + 10,
+         entry,
+         bgcolor = color.new(color.green, 80))
